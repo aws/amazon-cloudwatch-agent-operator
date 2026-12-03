@@ -325,20 +325,18 @@ const windowsRootUserName = "ContainerAdministrator"
 // needsNonRootUser reports whether runAsNonRoot applies to a container while no non-root user is set at container or
 // pod level: runAsUser on Linux, windowsOptions.runAsUserName other than ContainerAdministrator on Windows.
 func needsNonRootUser(pod corev1.Pod, sc *corev1.SecurityContext) bool {
-	runAsNonRoot := false
+	if !runAsNonRoot(pod, sc) {
+		return false
+	}
 	var uid *int64
 	var userName *string
 	if podSC := pod.Spec.SecurityContext; podSC != nil {
-		runAsNonRoot = podSC.RunAsNonRoot != nil && *podSC.RunAsNonRoot
 		uid = podSC.RunAsUser
 		if podSC.WindowsOptions != nil {
 			userName = podSC.WindowsOptions.RunAsUserName
 		}
 	}
 	if sc != nil {
-		if sc.RunAsNonRoot != nil {
-			runAsNonRoot = *sc.RunAsNonRoot
-		}
 		if sc.RunAsUser != nil {
 			uid = sc.RunAsUser
 		}
@@ -346,11 +344,17 @@ func needsNonRootUser(pod corev1.Pod, sc *corev1.SecurityContext) bool {
 			userName = sc.WindowsOptions.RunAsUserName
 		}
 	}
-	if !runAsNonRoot {
-		return false
-	}
 	if isWindows(pod) {
 		return userName == nil || strings.EqualFold(*userName, windowsRootUserName)
 	}
 	return uid == nil
+}
+
+// runAsNonRoot reports whether runAsNonRoot applies to a container; a container-level value overrides the pod's.
+func runAsNonRoot(pod corev1.Pod, sc *corev1.SecurityContext) bool {
+	if sc != nil && sc.RunAsNonRoot != nil {
+		return *sc.RunAsNonRoot
+	}
+	podSC := pod.Spec.SecurityContext
+	return podSC != nil && podSC.RunAsNonRoot != nil && *podSC.RunAsNonRoot
 }
