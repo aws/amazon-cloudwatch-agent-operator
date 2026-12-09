@@ -259,35 +259,10 @@ func getAllEnvVars(ctx context.Context, k8sClient client.Client, container *core
 // shouldInjectADOTSDK determines if the ADOT SDK should be injected based on existing environment variables
 // and the pod/container security context
 func shouldInjectADOTSDK(envs []corev1.EnvVar, pod corev1.Pod, container *corev1.Container) bool {
-	// Check Pod-level SecurityContext for runAsNonRoot without runAsUser
-	// Pod-level SecurityContext inherits to init containers, so we must check it first
-	podRunAsUser := int64(-1)
-	if pod.Spec.SecurityContext != nil {
-		podSC := pod.Spec.SecurityContext
-		if podSC.RunAsUser != nil {
-			podRunAsUser = *podSC.RunAsUser
-		}
-		if podSC.RunAsNonRoot != nil && *podSC.RunAsNonRoot && podSC.RunAsUser == nil {
-			// Pod requires non-root but doesn't specify UID - init container will fail
-			// Container-level runAsUser will NOT help because it doesn't inherit to init containers
-			return false
-		}
-	}
-
-	// Check container-level SecurityContext for runAsNonRoot without runAsUser
-	// While container-level SecurityContext does not technically inherit to init containers,
-	// cluster policies or admission controllers may enforce security requirements across all containers
-	if container.SecurityContext != nil {
-		containerSC := container.SecurityContext
-		// Determine effective runAsUser for this container (container overrides pod)
-		effectiveRunAsUser := podRunAsUser
-		if containerSC.RunAsUser != nil {
-			effectiveRunAsUser = *containerSC.RunAsUser
-		}
-		// If container has runAsNonRoot without an effective runAsUser, skip injection
-		if containerSC.RunAsNonRoot != nil && *containerSC.RunAsNonRoot && effectiveRunAsUser == -1 {
-			return false
-		}
+	// withNonRootUser cannot fix a Windows init container: the kubelet ignores runAsUser there, and the Windows ADOT
+	// image runs as ContainerAdministrator, which runAsNonRoot rejects.
+	if isWindows(pod) && needsNonRootUser(pod, container.SecurityContext) {
+		return false
 	}
 
 	// If Application Signals is explicitly enabled, always inject regardless of endpoint configuration
@@ -342,4 +317,44 @@ func shouldInjectEnvVar(envs []corev1.EnvVar, envName string) bool {
 
 	// Inject if not already set
 	return true
+}
+
+// windowsRootUserName is the user the kubelet treats as root on Windows.
+const windowsRootUserName = "ContainerAdministrator"
+
+// needsNonRootUser reports whether runAsNonRoot applies to a container while no non-root user is set at container or
+// pod level: runAsUser on Linux, windowsOptions.runAsUserName other than ContainerAdministrator on Windows.
+func needsNonRootUser(pod corev1.Pod, sc *corev1.SecurityContext) bool {
+	if !runAsNonRoot(pod, sc) {
+		return false
+	}
+	var uid *int64
+	var userName *string
+	if podSC := pod.Spec.SecurityContext; podSC != nil {
+		uid = podSC.RunAsUser
+		if podSC.WindowsOptions != nil {
+			userName = podSC.WindowsOptions.RunAsUserName
+		}
+	}
+	if sc != nil {
+		if sc.RunAsUser != nil {
+			uid = sc.RunAsUser
+		}
+		if sc.WindowsOptions != nil && sc.WindowsOptions.RunAsUserName != nil {
+			userName = sc.WindowsOptions.RunAsUserName
+		}
+	}
+	if isWindows(pod) {
+		return userName == nil || strings.EqualFold(*userName, windowsRootUserName)
+	}
+	return uid == nil
+}
+
+// runAsNonRoot reports whether runAsNonRoot applies to a container; a container-level value overrides the pod's.
+func runAsNonRoot(pod corev1.Pod, sc *corev1.SecurityContext) bool {
+	if sc != nil && sc.RunAsNonRoot != nil {
+		return *sc.RunAsNonRoot
+	}
+	podSC := pod.Spec.SecurityContext
+	return podSC != nil && podSC.RunAsNonRoot != nil && *podSC.RunAsNonRoot
 }
