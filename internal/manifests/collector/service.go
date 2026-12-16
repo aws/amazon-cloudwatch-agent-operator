@@ -5,6 +5,7 @@ package collector
 
 import (
 	"fmt"
+	"sort"
 
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
@@ -113,7 +114,7 @@ func Service(params manifests.Params) (*corev1.Service, error) {
 }
 
 func containerPortsToServicePortList(portMap map[string]corev1.ContainerPort) []corev1.ServicePort {
-	var ports []corev1.ServicePort
+	ports := make([]corev1.ServicePort, 0, len(portMap))
 	for _, p := range portMap {
 		ports = append(ports, corev1.ServicePort{
 			Name:     p.Name,
@@ -121,6 +122,11 @@ func containerPortsToServicePortList(portMap map[string]corev1.ContainerPort) []
 			Protocol: p.Protocol,
 		})
 	}
+	// Map iteration order is random. Sort so that reconciling an unchanged agent produces an
+	// identical Service and does not trigger an update.
+	sort.Slice(ports, func(i, j int) bool {
+		return ports[i].Name < ports[j].Name
+	})
 	return ports
 }
 
