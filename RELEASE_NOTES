@@ -1,4 +1,17 @@
 ========================================================================
+Amazon CloudWatch Agent Operator v3.10.0 (2026-12-17)
+========================================================================
+New Features:
+* [ApplicationSignals] Support Service Events and Dynamic Instrumentation for .NET
+
+Bug Fixes:
+* [TargetAllocator] Give each CloudWatch Agent its own Target Allocator ServiceAccount, so two agents with a Target Allocator in the same namespace no longer reconcile in a loop. The default ServiceAccount is now <agent name>-target-allocator instead of target-allocator-service-acct; RBAC that you manage yourself must bind the new ServiceAccount
+* [Agent] Keep the order of the CloudWatch Agent Service ports stable across reconciles
+
+Enhancements:
+* Go and Go module dependency upgrades
+
+========================================================================
 Amazon CloudWatch Agent Operator v3.9.0 (2026-11-17)
 ========================================================================
 New Features:
