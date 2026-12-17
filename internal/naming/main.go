@@ -87,6 +87,11 @@ func TargetAllocator(otelcol string) string {
 	return DNSName(Truncate("%s-target-allocator", 63, otelcol))
 }
 
+// TargetAllocatorServiceAccount returns the TargetAllocator ServiceAccount resource name.
+func TargetAllocatorServiceAccount(otelcol string) string {
+	return DNSName(Truncate("%s-target-allocator", 63, otelcol))
+}
+
 // HeadlessService builds the name for the headless service based on the instance.
 func HeadlessService(otelcol string) string {
 	return DNSName(Truncate("%s-headless", 63, Service(otelcol)))
