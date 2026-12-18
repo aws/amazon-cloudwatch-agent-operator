@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/go-logr/logr"
+	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -57,6 +58,13 @@ func NewWebhookHandler(cfg config.Config, logger logr.Logger, decoder admission.
 }
 
 func (p *podMutationWebhook) Handle(ctx context.Context, req admission.Request) admission.Response {
+	// Sidecars and init containers can only be injected when the pod is created: the API server
+	// rejects pod updates that add containers, so mutating an update would make the whole update
+	// fail. This happens for pods created while the webhook was unavailable.
+	if req.Operation == admissionv1.Update {
+		return admission.Allowed("pod updates are not mutated")
+	}
+
 	pod := corev1.Pod{}
 	err := p.decoder.Decode(req, &pod)
 	if err != nil {
