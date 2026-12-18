@@ -33,9 +33,15 @@ func injectJavaagent(javaSpec v1alpha1.Java, pod corev1.Pod, index int, allEnvs 
 		return pod, err
 	}
 
+	// The ADOT Java image is Linux only, so its init container cannot start on a Windows node. Under runAsNonRoot,
+	// leave the pod uninstrumented instead of blocking it.
+	if isWindows(pod) && runAsNonRoot(pod, container.SecurityContext) {
+		return pod, fmt.Errorf("ADOT Java SDK injection skipped because the Windows pod sets runAsNonRoot and the ADOT Java image is Linux only")
+	}
+
 	// Check if ADOT SDK should be injected based on all environment variables and security context
 	if !shouldInjectADOTSDK(allEnvs, pod, container) {
-		return pod, fmt.Errorf("ADOT Java SDK injection skipped due to incompatible OTel configuration")
+		return pod, fmt.Errorf("ADOT Java SDK injection skipped due to incompatible OTel configuration or security context")
 	}
 
 	// inject Java instrumentation spec env vars with validation

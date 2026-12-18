@@ -440,10 +440,24 @@ func TestShouldInjectADOTSDK(t *testing.T) {
 			expected:  true,
 		},
 		{
-			name: "Pod runAsNonRoot=true without runAsUser: Skip",
+			name: "Pod runAsNonRoot=true without runAsUser: Inject",
 			envs: []corev1.EnvVar{},
 			pod: corev1.Pod{
 				Spec: corev1.PodSpec{
+					SecurityContext: &corev1.PodSecurityContext{
+						RunAsNonRoot: func() *bool { b := true; return &b }(),
+					},
+				},
+			},
+			container: &corev1.Container{},
+			expected:  true,
+		},
+		{
+			name: "Windows pod runAsNonRoot=true without runAsUser: Skip",
+			envs: []corev1.EnvVar{},
+			pod: corev1.Pod{
+				Spec: corev1.PodSpec{
+					NodeSelector: map[string]string{"kubernetes.io/os": "windows"},
 					SecurityContext: &corev1.PodSecurityContext{
 						RunAsNonRoot: func() *bool { b := true; return &b }(),
 					},
@@ -467,7 +481,85 @@ func TestShouldInjectADOTSDK(t *testing.T) {
 			expected:  true,
 		},
 		{
-			name: "Container runAsNonRoot=true without runAsUser: Skip",
+			name: "Windows pod (spec.os) runAsNonRoot=true without runAsUser: Skip",
+			envs: []corev1.EnvVar{},
+			pod: corev1.Pod{
+				Spec: corev1.PodSpec{
+					OS: &corev1.PodOS{Name: corev1.Windows},
+					SecurityContext: &corev1.PodSecurityContext{
+						RunAsNonRoot: func() *bool { b := true; return &b }(),
+					},
+				},
+			},
+			container: &corev1.Container{},
+			expected:  false,
+		},
+		{
+			name: "Windows pod runAsNonRoot=true with runAsUser only: Skip",
+			envs: []corev1.EnvVar{},
+			pod: corev1.Pod{
+				Spec: corev1.PodSpec{
+					NodeSelector: map[string]string{"kubernetes.io/os": "windows"},
+					SecurityContext: &corev1.PodSecurityContext{
+						RunAsNonRoot: func() *bool { b := true; return &b }(),
+						RunAsUser:    func() *int64 { i := int64(1000); return &i }(),
+					},
+				},
+			},
+			container: &corev1.Container{},
+			expected:  false,
+		},
+		{
+			name: "Windows pod runAsNonRoot=true with pod runAsUserName ContainerUser: Inject",
+			envs: []corev1.EnvVar{},
+			pod: corev1.Pod{
+				Spec: corev1.PodSpec{
+					OS: &corev1.PodOS{Name: corev1.Windows},
+					SecurityContext: &corev1.PodSecurityContext{
+						RunAsNonRoot:   func() *bool { b := true; return &b }(),
+						WindowsOptions: &corev1.WindowsSecurityContextOptions{RunAsUserName: func() *string { s := "ContainerUser"; return &s }()},
+					},
+				},
+			},
+			container: &corev1.Container{},
+			expected:  true,
+		},
+		{
+			name: "Windows pod runAsNonRoot=true, container runAsUserName ContainerAdministrator overrides pod: Skip",
+			envs: []corev1.EnvVar{},
+			pod: corev1.Pod{
+				Spec: corev1.PodSpec{
+					OS: &corev1.PodOS{Name: corev1.Windows},
+					SecurityContext: &corev1.PodSecurityContext{
+						RunAsNonRoot:   func() *bool { b := true; return &b }(),
+						WindowsOptions: &corev1.WindowsSecurityContextOptions{RunAsUserName: func() *string { s := "ContainerUser"; return &s }()},
+					},
+				},
+			},
+			container: &corev1.Container{
+				SecurityContext: &corev1.SecurityContext{
+					WindowsOptions: &corev1.WindowsSecurityContextOptions{RunAsUserName: func() *string { s := "ContainerAdministrator"; return &s }()},
+				},
+			},
+			expected: false,
+		},
+		{
+			name: "Windows pod, container runAsNonRoot=true without runAsUserName: Skip",
+			envs: []corev1.EnvVar{},
+			pod: corev1.Pod{
+				Spec: corev1.PodSpec{
+					OS: &corev1.PodOS{Name: corev1.Windows},
+				},
+			},
+			container: &corev1.Container{
+				SecurityContext: &corev1.SecurityContext{
+					RunAsNonRoot: func() *bool { b := true; return &b }(),
+				},
+			},
+			expected: false,
+		},
+		{
+			name: "Container runAsNonRoot=true without runAsUser: Inject",
 			envs: []corev1.EnvVar{},
 			pod:  corev1.Pod{},
 			container: &corev1.Container{
@@ -475,7 +567,7 @@ func TestShouldInjectADOTSDK(t *testing.T) {
 					RunAsNonRoot: func() *bool { b := true; return &b }(),
 				},
 			},
-			expected: false,
+			expected: true,
 		},
 		{
 			name: "Container runAsNonRoot=true, pod has runAsUser: Inject",
