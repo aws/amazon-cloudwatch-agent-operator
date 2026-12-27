@@ -4,8 +4,10 @@
 package collector
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/go-logr/logr/funcr"
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
 
@@ -233,4 +235,47 @@ func TestContainerProbeNoService(t *testing.T) {
 	// verify
 	assert.Nil(t, c.LivenessProbe)
 	assert.NotEmpty(t, c.Name)
+}
+
+func TestContainerProbeSkippedWithoutOtelConfig(t *testing.T) {
+	var logged []string
+	logger := funcr.New(func(prefix, args string) {
+		logged = append(logged, prefix+" "+args)
+	}, funcr.Options{})
+	otelcol := v1alpha1.AmazonCloudWatchAgent{
+		Spec: v1alpha1.AmazonCloudWatchAgentSpec{
+			Config: `{"logs":{"metrics_collected":{"kubernetes":{"enhanced_container_insights":true}}}}`,
+		},
+	}
+
+	c := Container(config.New(), logger, otelcol, true)
+
+	assert.Nil(t, c.LivenessProbe)
+	assert.NotEmpty(t, c.Name)
+	assert.Empty(t, logged, "a CR without an otelConfig must not attempt to build a liveness probe")
+}
+
+func TestContainerProbeLogsErrorForMalformedOtelConfig(t *testing.T) {
+	var logged []string
+	logger := funcr.New(func(prefix, args string) {
+		logged = append(logged, prefix+" "+args)
+	}, funcr.Options{})
+	otelcol := v1alpha1.AmazonCloudWatchAgent{
+		Spec: v1alpha1.AmazonCloudWatchAgentSpec{
+			Config:     `{"logs":{"metrics_collected":{"kubernetes":{"enhanced_container_insights":true}}}}`,
+			OtelConfig: "service: [unterminated",
+		},
+	}
+
+	c := Container(config.New(), logger, otelcol, true)
+
+	assert.Nil(t, c.LivenessProbe)
+	matches := 0
+	for _, line := range logged {
+		assert.NotContains(t, line, "cannot create liveness probe")
+		if strings.Contains(line, "error parsing otel config") {
+			matches++
+		}
+	}
+	assert.Equal(t, 1, matches, "a malformed otelConfig must be reported as a parse error")
 }

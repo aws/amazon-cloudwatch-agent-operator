@@ -97,17 +97,24 @@ func Container(cfg config.Config, logger logr.Logger, agent v1alpha1.AmazonCloud
 	}
 
 	var livenessProbe *corev1.Probe
-	if configFromString, err := adapters.ConfigFromString(agent.Spec.OtelConfig); err == nil {
-		if probe, err := getLivenessProbe(configFromString, agent.Spec.LivenessProbe); err == nil {
-			livenessProbe = probe
-		} else if errors.Is(err, adapters.ErrNoServiceExtensions) {
-			logger.Info("extensions not configured, skipping liveness probe creation")
-		} else if errors.Is(err, adapters.ErrNoServiceExtensionHealthCheck) {
-			logger.Info("healthcheck extension not configured, skipping liveness probe creation")
-		} else if errors.Is(err, adapters.ErrNoService) {
-			logger.Info("no service in otel config, skipping liveness probe creation")
+	// The liveness probe is derived from the optional supplemental otelConfig.
+	// Without one there is nothing to probe; parsing the empty string yields an
+	// empty map and would fail probe creation on every reconcile of a default CR.
+	if agent.Spec.OtelConfig != "" {
+		if configFromString, err := adapters.ConfigFromString(agent.Spec.OtelConfig); err == nil {
+			if probe, err := getLivenessProbe(configFromString, agent.Spec.LivenessProbe); err == nil {
+				livenessProbe = probe
+			} else if errors.Is(err, adapters.ErrNoServiceExtensions) {
+				logger.Info("extensions not configured, skipping liveness probe creation")
+			} else if errors.Is(err, adapters.ErrNoServiceExtensionHealthCheck) {
+				logger.Info("healthcheck extension not configured, skipping liveness probe creation")
+			} else if errors.Is(err, adapters.ErrNoService) {
+				logger.Info("no service in otel config, skipping liveness probe creation")
+			} else {
+				logger.Error(err, "cannot create liveness probe.")
+			}
 		} else {
-			logger.Error(err, "cannot create liveness probe.")
+			logger.Error(err, "error parsing otel config")
 		}
 	}
 
