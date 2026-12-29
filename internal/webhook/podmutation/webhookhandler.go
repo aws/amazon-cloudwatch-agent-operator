@@ -63,6 +63,17 @@ func (p *podMutationWebhook) Handle(ctx context.Context, req admission.Request) 
 		return admission.Errored(http.StatusBadRequest, err)
 	}
 
+	// The patch is computed against the decoded pod, not req.Object.Raw. The raw request can
+	// carry fields that the compiled k8s.io/api types do not know (for example fields added
+	// in a newer Kubernetes version); a patch against the raw object would remove them.
+	// Diffing two typed snapshots keeps the patch to what the mutators changed.
+	originalPod, err := json.Marshal(pod)
+	if err != nil {
+		res := admission.Errored(http.StatusInternalServerError, err)
+		res.Allowed = true
+		return res
+	}
+
 	// we use the req.Namespace here because the pod might have not been created yet
 	ns := corev1.Namespace{}
 	err = p.client.Get(ctx, types.NamespacedName{Name: req.Namespace, Namespace: ""}, &ns)
@@ -92,5 +103,5 @@ func (p *podMutationWebhook) Handle(ctx context.Context, req admission.Request) 
 		res.Allowed = true
 		return res
 	}
-	return admission.PatchResponseFromRaw(req.Object.Raw, marshaledPod)
+	return admission.PatchResponseFromRaw(originalPod, marshaledPod)
 }

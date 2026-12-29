@@ -37,6 +37,15 @@ func (h *handler) Handle(_ context.Context, req admission.Request) admission.Res
 		return admission.Errored(http.StatusBadRequest, err)
 	}
 
+	// Diff against the decoded object, not req.Object.Raw, so fields unknown to the compiled
+	// k8s.io/api types are not removed. See the pod webhook for details.
+	originalNamespace, err := json.Marshal(namespace)
+	if err != nil {
+		res := admission.Errored(http.StatusInternalServerError, err)
+		res.Allowed = true
+		return res
+	}
+
 	// do not need to pass in oldObj because it's only used to check for workload pod template diff
 	h.instrumentationAnnotator.MutateObject(nil, namespace)
 
@@ -46,5 +55,5 @@ func (h *handler) Handle(_ context.Context, req admission.Request) admission.Res
 		res.Allowed = true
 		return res
 	}
-	return admission.PatchResponseFromRaw(req.Object.Raw, marshaledNamespace)
+	return admission.PatchResponseFromRaw(originalNamespace, marshaledNamespace)
 }
