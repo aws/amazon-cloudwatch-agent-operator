@@ -70,6 +70,15 @@ func (p *workloadMutationWebhook) Handle(_ context.Context, req admission.Reques
 		}
 	}
 
+	// Diff against the decoded object, not req.Object.Raw, so pod template fields unknown to
+	// the compiled k8s.io/api types are not removed. See the pod webhook for details.
+	originalObject, err := json.Marshal(obj)
+	if err != nil {
+		res := admission.Errored(http.StatusInternalServerError, err)
+		res.Allowed = true
+		return res
+	}
+
 	p.instrumentationAnnotator.MutateObject(oldObj, obj)
 
 	marshaledObject, err := json.Marshal(obj)
@@ -79,5 +88,5 @@ func (p *workloadMutationWebhook) Handle(_ context.Context, req admission.Reques
 		return res
 	}
 
-	return admission.PatchResponseFromRaw(req.Object.Raw, marshaledObject)
+	return admission.PatchResponseFromRaw(originalObject, marshaledObject)
 }
