@@ -437,6 +437,11 @@ func isWindowsPod(pod corev1.Pod) bool {
 	return pod.Spec.NodeSelector["kubernetes.io/os"] == "windows"
 }
 
+// isWindows reports a Windows pod from the nodeSelector or spec.os.name.
+func isWindows(pod corev1.Pod) bool {
+	return isWindowsPod(pod) || (pod.Spec.OS != nil && pod.Spec.OS.Name == corev1.Windows)
+}
+
 func getJmxTargetSystems(ns corev1.Namespace, pod corev1.Pod) []string {
 	var targetSystems []string
 	for _, target := range jmx.SupportedTargets {

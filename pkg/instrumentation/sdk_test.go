@@ -2277,3 +2277,145 @@ func TestSkipInjection(t *testing.T) {
 		})
 	}
 }
+
+func TestWithNonRootUser(t *testing.T) {
+	yes, no := true, false
+	uid, nonRootUID := int64(1000), adotNonRootUID
+	tests := []struct {
+		name     string
+		podSC    *corev1.PodSecurityContext
+		windows  string
+		sc       *corev1.SecurityContext
+		expected *corev1.SecurityContext
+	}{
+		{name: "windows pod (spec.os) runAsNonRoot without UID is left as is", podSC: &corev1.PodSecurityContext{RunAsNonRoot: &yes}, windows: "os", expected: nil},
+		{name: "windows pod (nodeSelector) runAsNonRoot without UID is left as is", podSC: &corev1.PodSecurityContext{RunAsNonRoot: &yes}, windows: "nodeSelector", expected: nil},
+		{name: "no security context", expected: nil},
+		{name: "pod runAsNonRoot without UID", podSC: &corev1.PodSecurityContext{RunAsNonRoot: &yes},
+			expected: &corev1.SecurityContext{RunAsUser: &nonRootUID}},
+		{name: "pod runAsNonRoot with container UID", podSC: &corev1.PodSecurityContext{RunAsNonRoot: &yes},
+			sc: &corev1.SecurityContext{RunAsUser: &uid}, expected: &corev1.SecurityContext{RunAsUser: &uid}},
+		{name: "pod runAsNonRoot with pod UID", podSC: &corev1.PodSecurityContext{RunAsNonRoot: &yes, RunAsUser: &uid}, expected: nil},
+		{name: "container runAsNonRoot without UID keeps other fields",
+			sc: &corev1.SecurityContext{RunAsNonRoot: &yes, AllowPrivilegeEscalation: &no},
+			expected: &corev1.SecurityContext{RunAsNonRoot: &yes, AllowPrivilegeEscalation: &no,
+				RunAsUser: &nonRootUID}},
+		{name: "container runAsNonRoot with container UID", sc: &corev1.SecurityContext{RunAsNonRoot: &yes, RunAsUser: &uid},
+			expected: &corev1.SecurityContext{RunAsNonRoot: &yes, RunAsUser: &uid}},
+		{name: "container runAsNonRoot=false overrides pod", podSC: &corev1.PodSecurityContext{RunAsNonRoot: &yes},
+			sc: &corev1.SecurityContext{RunAsNonRoot: &no}, expected: &corev1.SecurityContext{RunAsNonRoot: &no}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var before *corev1.SecurityContext
+			if test.sc != nil {
+				before = test.sc.DeepCopy()
+			}
+			pod := corev1.Pod{Spec: corev1.PodSpec{SecurityContext: test.podSC}}
+			switch test.windows {
+			case "os":
+				pod.Spec.OS = &corev1.PodOS{Name: corev1.Windows}
+			case "nodeSelector":
+				pod.Spec.NodeSelector = map[string]string{"kubernetes.io/os": "windows"}
+			}
+			assert.Equal(t, test.expected, withNonRootUser(pod, test.sc))
+			assert.Equal(t, before, test.sc, "app container security context must not be mutated")
+		})
+	}
+}
+
+func TestInjectInitContainerSecurityContext(t *testing.T) {
+	yes, no := true, false
+	uid1000, uid2000, nonRootUID := int64(1000), int64(2000), adotNonRootUID
+	restricted := func() *corev1.SecurityContext {
+		return &corev1.SecurityContext{AllowPrivilegeEscalation: &no, Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}}
+	}
+	withUser := func(sc *corev1.SecurityContext, uid *int64) *corev1.SecurityContext {
+		sc.RunAsUser = uid
+		return sc
+	}
+	spec := v1alpha1.InstrumentationSpec{
+		Java:        v1alpha1.Java{Image: "img:1"},
+		NodeJS:      v1alpha1.NodeJS{Image: "img:1"},
+		Python:      v1alpha1.Python{Image: "img:1"},
+		DotNet:      v1alpha1.DotNet{Image: "img:1"},
+		ApacheHttpd: v1alpha1.ApacheHttpd{Image: "img:1"},
+		Exporter:    v1alpha1.Exporter{Endpoint: "https://collector:4317"},
+	}
+	inst := &v1alpha1.Instrumentation{Spec: spec}
+	langs := map[string]func(containers string) languageInstrumentations{
+		javaInitContainerName: func(c string) languageInstrumentations {
+			return languageInstrumentations{Java: instrumentationWithContainers{Instrumentation: inst, Containers: c}}
+		},
+		nodejsInitContainerName: func(c string) languageInstrumentations {
+			return languageInstrumentations{NodeJS: instrumentationWithContainers{Instrumentation: inst, Containers: c}}
+		},
+		pythonInitContainerName: func(c string) languageInstrumentations {
+			return languageInstrumentations{Python: instrumentationWithContainers{Instrumentation: inst, Containers: c}}
+		},
+		dotnetInitContainerName: func(c string) languageInstrumentations {
+			return languageInstrumentations{DotNet: instrumentationWithContainers{Instrumentation: inst, Containers: c}}
+		},
+	}
+	initSC := func(t *testing.T, pod corev1.Pod, name string) *corev1.SecurityContext {
+		for _, c := range pod.Spec.InitContainers {
+			if c.Name == name {
+				return c.SecurityContext
+			}
+		}
+		t.Fatalf("init container %s not injected", name)
+		return nil
+	}
+	inj := sdkInjector{logger: logr.Discard()}
+
+	for initName, insts := range langs {
+		t.Run(initName+" pod runAsNonRoot without UID gets the ADOT UID", func(t *testing.T) {
+			pod := inj.inject(context.Background(), insts(""), corev1.Namespace{}, corev1.Pod{Spec: corev1.PodSpec{
+				SecurityContext: &corev1.PodSecurityContext{RunAsNonRoot: &yes},
+				Containers:      []corev1.Container{{Name: "app", Image: "app:latest", SecurityContext: restricted()}},
+			}})
+			assert.Equal(t, withUser(restricted(), &nonRootUID), initSC(t, pod, initName))
+			assert.Equal(t, restricted(), pod.Spec.Containers[0].SecurityContext, "app container security context must not change")
+		})
+		t.Run(initName+" app security context with UID is copied as is", func(t *testing.T) {
+			app := withUser(restricted(), &uid1000)
+			app.RunAsNonRoot = &yes
+			pod := inj.inject(context.Background(), insts(""), corev1.Namespace{}, corev1.Pod{Spec: corev1.PodSpec{
+				Containers: []corev1.Container{{Name: "app", Image: "app:latest", SecurityContext: app.DeepCopy()}},
+			}})
+			assert.Equal(t, app, initSC(t, pod, initName))
+		})
+	}
+
+	t.Run("dotnet windows init container copies the app security context without the ADOT UID", func(t *testing.T) {
+		containerUser := "ContainerUser"
+		app := restricted()
+		app.RunAsNonRoot = &yes
+		pod := inj.inject(context.Background(), langs[dotnetInitContainerName](""), corev1.Namespace{}, corev1.Pod{Spec: corev1.PodSpec{
+			NodeSelector:    map[string]string{"kubernetes.io/os": "windows"},
+			SecurityContext: &corev1.PodSecurityContext{WindowsOptions: &corev1.WindowsSecurityContextOptions{RunAsUserName: &containerUser}},
+			Containers:      []corev1.Container{{Name: "app", Image: "app:latest", SecurityContext: app.DeepCopy()}},
+		}})
+		assert.Equal(t, app, initSC(t, pod, dotnetInitContainerName))
+	})
+
+	t.Run("java multi-container init uses the last instrumented container", func(t *testing.T) {
+		pod := inj.inject(context.Background(), langs[javaInitContainerName]("app1,app2"), corev1.Namespace{}, corev1.Pod{Spec: corev1.PodSpec{
+			Containers: []corev1.Container{
+				{Name: "app1", Image: "app:latest", SecurityContext: withUser(restricted(), &uid1000)},
+				{Name: "app2", Image: "app:latest", SecurityContext: withUser(restricted(), &uid2000)},
+			},
+		}})
+		assert.Equal(t, withUser(restricted(), &uid2000), initSC(t, pod, javaInitContainerName))
+	})
+
+	t.Run("apache init containers copy the app security context without the ADOT UID", func(t *testing.T) {
+		pod := inj.inject(context.Background(), languageInstrumentations{ApacheHttpd: instrumentationWithContainers{Instrumentation: inst}},
+			corev1.Namespace{}, corev1.Pod{Spec: corev1.PodSpec{
+				SecurityContext: &corev1.PodSecurityContext{RunAsNonRoot: &yes},
+				Containers:      []corev1.Container{{Name: "app", Image: "app:latest", SecurityContext: restricted()}},
+			}})
+		assert.Equal(t, restricted(), initSC(t, pod, apacheAgentInitContainerName))
+		assert.Equal(t, restricted(), initSC(t, pod, apacheAgentCloneContainerName))
+	})
+}

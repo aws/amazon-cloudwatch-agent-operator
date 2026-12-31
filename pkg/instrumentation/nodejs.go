@@ -29,7 +29,7 @@ func injectNodeJSSDK(nodeJSSpec v1alpha1.NodeJS, pod corev1.Pod, index int, allE
 
 	// Check if ADOT SDK should be injected based on all environment variables and security context
 	if !shouldInjectADOTSDK(allEnvs, pod, container) {
-		return pod, fmt.Errorf("ADOT NodeJs SDK injection skipped due to incompatible OTel configuration")
+		return pod, fmt.Errorf("ADOT NodeJs SDK injection skipped due to incompatible OTel configuration or security context")
 	}
 
 	// inject NodeJS instrumentation spec env vars with validation

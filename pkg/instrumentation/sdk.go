@@ -119,9 +119,7 @@ func (i *sdkInjector) inject(ctx context.Context, insts languageInstrumentations
 				} else if profiled {
 					i.logger.V(1).Info("enabled the ADOT Java profiler", "container", pod.Spec.Containers[index].Name)
 				}
-				//disable setting security context in init container due to issue with runAsNonRoot conflict
-				//https://github.com/open-telemetry/opentelemetry-operator/issues/2272
-				//pod = i.setInitContainerSecurityContext(pod, pod.Spec.Containers[index].SecurityContext, javaInitContainerName)
+				pod = i.setInitContainerSecurityContext(pod, withNonRootUser(pod, pod.Spec.Containers[index].SecurityContext), javaInitContainerName)
 			}
 		}
 	}
@@ -146,7 +144,7 @@ func (i *sdkInjector) inject(ctx context.Context, insts languageInstrumentations
 			} else {
 				pod = i.injectCommonEnvVar(otelinst, pod, index)
 				pod = i.injectCommonSDKConfig(ctx, otelinst, ns, pod, index, index)
-				pod = i.setInitContainerSecurityContext(pod, pod.Spec.Containers[index].SecurityContext, nodejsInitContainerName)
+				pod = i.setInitContainerSecurityContext(pod, withNonRootUser(pod, pod.Spec.Containers[index].SecurityContext), nodejsInitContainerName)
 			}
 		}
 	}
@@ -171,7 +169,7 @@ func (i *sdkInjector) inject(ctx context.Context, insts languageInstrumentations
 			} else {
 				pod = i.injectCommonEnvVar(otelinst, pod, index)
 				pod = i.injectCommonSDKConfig(ctx, otelinst, ns, pod, index, index)
-				pod = i.setInitContainerSecurityContext(pod, pod.Spec.Containers[index].SecurityContext, pythonInitContainerName)
+				pod = i.setInitContainerSecurityContext(pod, withNonRootUser(pod, pod.Spec.Containers[index].SecurityContext), pythonInitContainerName)
 			}
 		}
 	}
@@ -196,7 +194,7 @@ func (i *sdkInjector) inject(ctx context.Context, insts languageInstrumentations
 			} else {
 				pod = i.injectCommonEnvVar(otelinst, pod, index)
 				pod = i.injectCommonSDKConfig(ctx, otelinst, ns, pod, index, index)
-				pod = i.setInitContainerSecurityContext(pod, pod.Spec.Containers[index].SecurityContext, dotnetInitContainerName)
+				pod = i.setInitContainerSecurityContext(pod, withNonRootUser(pod, pod.Spec.Containers[index].SecurityContext), dotnetInitContainerName)
 			}
 		}
 	}
@@ -669,4 +667,26 @@ func validateContainerEnv(envs []corev1.EnvVar, envsToBeValidated ...string) err
 		}
 	}
 	return nil
+}
+
+// adotNonRootUID is the UID of USER 65534:65534 in the non-root ADOT auto-instrumentation images. Released images
+// run as root but keep their files world-readable, so they also copy fine under this UID.
+const adotNonRootUID int64 = 65534
+
+// withNonRootUser returns the ADOT SDK init container security context. When runAsNonRoot applies but no UID is
+// set at container or pod level, the kubelet rejects an image that runs as root or by user name, so set
+// adotNonRootUID. The emptyDir volume is world-writable, so the copy still works. Windows pods use
+// windowsOptions.runAsUserName instead of runAsUser, so their security context is left as is.
+func withNonRootUser(pod corev1.Pod, sc *corev1.SecurityContext) *corev1.SecurityContext {
+	if isWindows(pod) || !needsNonRootUser(pod, sc) {
+		return sc
+	}
+	if sc == nil {
+		sc = &corev1.SecurityContext{}
+	} else {
+		sc = sc.DeepCopy()
+	}
+	uid := adotNonRootUID
+	sc.RunAsUser = &uid
+	return sc
 }

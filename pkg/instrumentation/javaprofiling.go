@@ -203,8 +203,7 @@ func injectJavaProfiling(enabled bool, cfg javaProfilingConfig, volumeClash bool
 	if isFargatePod(pod) {
 		return pod, false, fmt.Errorf("the pod runs on Fargate, which has no node-local cloudwatch-agent")
 	}
-	// isWindowsPod reads only the nodeSelector; spec.os.name also marks a Windows pod.
-	if isWindowsPod(pod) || (pod.Spec.OS != nil && pod.Spec.OS.Name == corev1.Windows) {
+	if isWindows(pod) {
 		return pod, false, fmt.Errorf("the ADOT Java profiler is linux only")
 	}
 	container := &pod.Spec.Containers[index]

@@ -252,6 +252,35 @@ func TestInjectJavaagentWindows(t *testing.T) {
 			err: nil,
 		},
 		{
+			name: "runAsNonRoot with ContainerUser is skipped",
+			Java: v1alpha1.Java{Image: "foo/bar:1"},
+			pod: corev1.Pod{
+				Spec: corev1.PodSpec{
+					OS: &corev1.PodOS{Name: corev1.Windows},
+					SecurityContext: &corev1.PodSecurityContext{
+						RunAsNonRoot:   func() *bool { b := true; return &b }(),
+						WindowsOptions: &corev1.WindowsSecurityContextOptions{RunAsUserName: func() *string { s := "ContainerUser"; return &s }()},
+					},
+					Containers: []corev1.Container{
+						{},
+					},
+				},
+			},
+			expected: corev1.Pod{
+				Spec: corev1.PodSpec{
+					OS: &corev1.PodOS{Name: corev1.Windows},
+					SecurityContext: &corev1.PodSecurityContext{
+						RunAsNonRoot:   func() *bool { b := true; return &b }(),
+						WindowsOptions: &corev1.WindowsSecurityContextOptions{RunAsUserName: func() *string { s := "ContainerUser"; return &s }()},
+					},
+					Containers: []corev1.Container{
+						{},
+					},
+				},
+			},
+			err: fmt.Errorf("ADOT Java SDK injection skipped because the Windows pod sets runAsNonRoot and the ADOT Java image is Linux only"),
+		},
+		{
 			name: "JAVA_TOOL_OPTIONS defined",
 			Java: v1alpha1.Java{Image: "foo/bar:1", Resources: testResourceRequirements},
 			pod: corev1.Pod{

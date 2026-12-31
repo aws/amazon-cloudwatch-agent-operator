@@ -64,7 +64,7 @@ func injectDotNetSDK(dotNetSpec v1alpha1.DotNet, pod corev1.Pod, index int, runt
 
 	// Check if ADOT SDK should be injected based on all environment variables and security context
 	if !shouldInjectADOTSDK(allEnvs, pod, container) {
-		return pod, fmt.Errorf("ADOT DOTNET SDK injection skipped due to incompatible OTel configuration")
+		return pod, fmt.Errorf("ADOT DOTNET SDK injection skipped due to incompatible OTel configuration or security context")
 	}
 
 	// check if OTEL_DOTNET_AUTO_HOME env var is already set
